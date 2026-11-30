@@ -22,7 +22,7 @@ board = tetrisBoard.Board(WIDTH/2, HEIGHT/2, screen)
     
 running = True
 while running:
-    clock.tick(FPS)
+    dt = clock.tick(FPS)/1000
 
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
@@ -38,7 +38,7 @@ while running:
     screen.fill(BG_COLOR)
     
     board.handleInput()
-    board.update()
+    board.update(dt)
     board.render()
     
     if board.isGameOver:

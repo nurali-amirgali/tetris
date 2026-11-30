@@ -25,7 +25,6 @@ class Board:
     def __init__(self, x, y, screen, numTilesX = 10, numTilesY = 20, tileSize = 30, borderWidth = 1, outerBorderWidth = 7):
         self.x = x
         self.y = y
-        self.isGameOver = False
         
         self.hiddenTilesY = 4
         self.numTilesX = numTilesX
@@ -41,11 +40,13 @@ class Board:
         self.tiles = [[EMPTY] * numTilesX for _ in range(numTilesY + self.hiddenTilesY)] #y, x
         
         self.lastUpdateTime = time.perf_counter()
-        self.updateDelay = 300 #1000
+        self.updateDelay = 1000 #1000
+        self.accumulator = 0
         
         self.nextPieces = list(PIECES.keys())
         self.randomizePieces()
         self.currentPieceIndex = 0
+        self.isGameOver = False
         
         self.piecePos = (0,0)
         self.pieceArray = []
@@ -63,6 +64,7 @@ class Board:
         self.shiftDir = 0 #right is 1 and left is -1
         self.delayOver = False
         self.initialPressTime = time.perf_counter()
+        self.isSoftDropping = False
         
     def randomizePieces(self):
         random.shuffle(self.nextPieces)
@@ -125,7 +127,7 @@ class Board:
                     pos = (globalX, globalY)
                     
                     #if the tile goes out of bounds above the grid
-                    if globalY < (self.hiddenTilesY + 1):
+                    if globalY < 0:
                         aboveTiles.append(pos)
                     
                     #if the tile goes out of bounds under the grid
@@ -144,6 +146,20 @@ class Board:
         allTiles = list(dict.fromkeys(belowTiles + collidingTiles + aboveTiles + sideTiles))
         return invalidTiles(belowTiles, collidingTiles, aboveTiles, sideTiles, allTiles)
     
+    def isLockedOut(self):
+        for row, rowList in enumerate(self.pieceArray):
+            if any(rowList):
+                boardRow = row + self.piecePos[1]
+                if boardRow >= 0:
+                    return False
+        return True
+    
+    def lockPiece(self):
+        if self.isLockedOut():
+            self.isGameOver = True
+        self.connectPiece()
+        self.spawnNextPiece()
+    
     def getFilledRows(self):
         filledRows = list(range(self.numTilesY))
         
@@ -159,16 +175,8 @@ class Board:
         if not rowsList:
             return 
         
-        remainingRows = [
-            self.tiles[row]
-            for row in range(self.numTilesY)
-            if row not in rowsList
-        ]
-
-        emptyRows = [
-            [EMPTY] * self.numTilesX
-            for _ in range(len(rowsList))
-        ]
+        remainingRows = [self.tiles[row] for row in range(self.numTilesY) if row not in rowsList]
+        emptyRows = [[EMPTY] * self.numTilesX for _ in range(len(rowsList))]
 
         self.tiles = emptyRows + remainingRows
         
@@ -188,8 +196,8 @@ class Board:
             tiles = self.getInvalidTiles()
             if tiles.underList or tiles.collisionList:
                 self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
-                self.connectPiece()
-                self.spawnNextPiece()
+                self.lockPiece()
+                self.updateRows()
                 break
             
     def pieceTick(self):
@@ -200,12 +208,7 @@ class Board:
             if tiles.underList or tiles.collisionList:
                 self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
                 
-                #check for lock out 
-                if len(tiles.aboveList) == 4:
-                    self.isGameOver = True
-                    
-                self.connectPiece()
-                self.spawnNextPiece()
+                self.lockPiece()
                 grounded = True
                 break
         if not grounded:
@@ -233,6 +236,10 @@ class Board:
         self.delayOver = False
         self.initialPressTime = time.perf_counter()
         self.movePiece(dir)
+        
+    def updateRows(self):
+        filledRows = self.getFilledRows()
+        self.deleteFilledRows(filledRows)
     
     def handleInput(self):
         keys = pygame.key.get_pressed()
@@ -240,6 +247,8 @@ class Board:
         #if no keys are being pressed then we set the direction to 0
         if not keys[pygame.K_RIGHT] and not keys[pygame.K_LEFT]:
             self.shiftDir = 0
+            
+        self.isSoftDropping = keys[pygame.K_DOWN]
         
         timeNow = time.perf_counter()
         keyDirs = {1:keys[pygame.K_RIGHT], -1:keys[pygame.K_LEFT]}
@@ -277,6 +286,11 @@ class Board:
         tiles = self.getInvalidTiles()
         if tiles.collisionList:
             self.isGameOver = True
+            return
+        
+        self.piecePos = (spawnX, -1)
+        if self.getInvalidTiles().collisionList:
+            self.piecePos = (spawnX, -2)
     
     def render(self):
         x = self.x - (self.visibleTilesX * self.tileSize)/2
@@ -304,11 +318,14 @@ class Board:
         
         self.renderGridLines(x, y)
     
-    def update(self):
-        now = time.perf_counter()
-        if (now - self.lastUpdateTime) >= (self.updateDelay/1000):
-            self.lastUpdateTime = now
+    def update(self, dt):
+        if not self.isSoftDropping:
+            self.accumulator += dt 
+        else:
+            self.accumulator += dt * 20
+            
+        while self.accumulator > (self.updateDelay/1000):
             self.pieceTick()
             
-            filledRows = self.getFilledRows()
-            self.deleteFilledRows(filledRows)
+            self.updateRows()
+            self.accumulator -= self.updateDelay/1000
