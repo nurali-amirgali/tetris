@@ -72,6 +72,8 @@ class Board:
         self.lowestRow = 0
         self.lockTimer = 0
         
+        self.pieceRenderSurface = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+        
     def randomizePieces(self):
         random.shuffle(self.nextPieces)
         
@@ -220,7 +222,6 @@ class Board:
             return
         self.resetCounter += 1
         self.lockTimer = 0
-        print(self.resetCounter)
     
     def resetLock(self):
         self.resetCounter = 0
@@ -239,7 +240,10 @@ class Board:
         if not grounded:
             self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
     
-    def renderPiece(self, x, y, tileSize, pieceList, color):
+    def renderPiece(self, x, y, tileSize, pieceList, color, width = 0, opacity = 0.5):
+        #opacity must be between 0 and 1
+        self.pieceRenderSurface.fill((0,0,0,0))
+        
         for row, rowList in enumerate(pieceList):
             for col, tile in enumerate(rowList):
                 tileX = (col * tileSize) + x
@@ -247,8 +251,10 @@ class Board:
                 
                 if tile:
                     if tileY > (self.y - (self.tileSize * self.visibleTilesY)/2 - self.tileSize):
-                        pygame.draw.rect(self.screen, color, (tileX, tileY, tileSize, tileSize))
-    
+                        pygame.draw.rect(self.pieceRenderSurface, color + (round(255 * opacity),), (tileX, tileY, tileSize, tileSize), width)
+
+        self.screen.blit(self.pieceRenderSurface, (0,0))
+        
     #1 = right, -1 = left
     def movePiece(self, dir):
         self.piecePos = (self.piecePos[0] + dir, self.piecePos[1])
@@ -281,8 +287,7 @@ class Board:
             #if it has reached the lock delay then we lock it
             if self.lockTimer >= self.lockDelay/1000:
                 self.lockPiece()
-        
-        print(self.lockTimer)
+    
     
     def handleInput(self):
         keys = pygame.key.get_pressed()
@@ -333,7 +338,6 @@ class Board:
             if self.getInvalidTiles().collisionList:
                 #if its still being blocked then its a blockout so game over
                 self.isGameOver = True
-                print("block out in start")
                 return
         
         self.lowestRow = self.piecePos[1]
@@ -360,7 +364,13 @@ class Board:
         
         pieceX = x + (self.piecePos[0] * self.tileSize)
         pieceY = y + (self.piecePos[1] * self.tileSize)
-        self.renderPiece(pieceX, pieceY, self.tileSize, self.pieceArray, self.pieceColor)
+        
+        opacity = min(1, max((self.lockTimer / (self.lockDelay/1000)), 0))
+        opacity = 1 - (opacity * 0.5)
+        if self.lockTimer == 0:
+            opacity = 1
+        
+        self.renderPiece(pieceX, pieceY, self.tileSize, self.pieceArray, self.pieceColor, opacity = opacity)
         
         self.renderGridLines(x, y)
     
