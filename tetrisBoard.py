@@ -66,6 +66,13 @@ class Board:
         self.initialPressTime = time.perf_counter()
         self.isSoftDropping = False
         
+        self.lockDelay = 1000 #in milliseconds
+        self.lockStartTime = time.perf_counter()
+        self.isLocking = False
+        self.maxResets = 15
+        self.resetCounter = 0
+        self.lowestRow = 0
+        
     def randomizePieces(self):
         random.shuffle(self.nextPieces)
         
@@ -100,6 +107,16 @@ class Board:
         if not valid:
             self.piecePos = originalPos
             self.pieceArray = rotateArray(self.pieceArray, -direction)
+        else:
+            if not self.isPieceGrounded():
+                self.isLocking = False
+            self.softResetLock()
+            
+    def isPieceGrounded(self):
+        self.piecePos = (self.piecePos[0], self.piecePos[1] + 1)
+        tiles = self.getInvalidTiles()
+        self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
+        return (tiles.underList or tiles.collisionList)
     
     def renderGridLines(self, x, y):
         for row in range(self.visibleTilesY + 1):
@@ -158,6 +175,7 @@ class Board:
         if self.isLockedOut():
             self.isGameOver = True
         self.connectPiece()
+        self.updateRows()
         self.spawnNextPiece()
     
     def getFilledRows(self):
@@ -197,22 +215,39 @@ class Board:
             if tiles.underList or tiles.collisionList:
                 self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
                 self.lockPiece()
-                self.updateRows()
                 break
+            
+    def softResetLock(self):
+        if not self.isPieceGrounded():
+            return
+        if self.resetCounter >= self.maxResets:
+            return
+        self.lockStartTime = time.perf_counter()
+        self.resetCounter += 1
+    
+    def resetLock(self):
+        self.resetCounter = 0
+        self.isLocking = False
             
     def pieceTick(self):
         grounded = False
-        for i in range(2):
+        for _ in range(2):
             self.piecePos = (self.piecePos[0], self.piecePos[1] + 1)
             tiles = self.getInvalidTiles()
             if tiles.underList or tiles.collisionList:
                 self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
-                
-                self.lockPiece()
                 grounded = True
                 break
+            
         if not grounded:
             self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
+            if self.lowestRow < self.piecePos[0]:
+                self.resetLock()
+        else:
+            self.isLocking = True
+            self.lockStartTime = time.perf_counter()
+        
+        self.lowestRow = max(self.lowestRow, self.piecePos[1])
     
     def renderPiece(self, x, y, tileSize, pieceList, color):
         for row, rowList in enumerate(pieceList):
@@ -226,6 +261,7 @@ class Board:
     
     #1 = right, -1 = left
     def movePiece(self, dir):
+        self.softResetLock()
         self.piecePos = (self.piecePos[0] + dir, self.piecePos[1])
         tiles = self.getInvalidTiles()
         if tiles.sideList or tiles.collisionList:
@@ -240,6 +276,18 @@ class Board:
     def updateRows(self):
         filledRows = self.getFilledRows()
         self.deleteFilledRows(filledRows)
+        
+    def checkLocking(self):
+        if not self.isLocking or not self.isPieceGrounded():
+            return
+        
+        if self.resetCounter >= self.maxResets:
+            self.lockPiece()
+            return
+        
+        timeNow = time.perf_counter()
+        if (timeNow - self.lockStartTime) >= self.lockDelay/1000:
+            self.lockPiece()
     
     def handleInput(self):
         keys = pygame.key.get_pressed()
@@ -278,19 +326,22 @@ class Board:
         width = len(self.pieceArray[0])
         spawnX = math.floor(self.visibleTilesX/2 - width/2)
         
-        self.piecePos = (spawnX, -2)
         self.pieceType = pieceType
         self.pieceRot = 0
+        self.resetLock()
         
-        #check for block out
-        tiles = self.getInvalidTiles()
-        if tiles.collisionList:
-            self.isGameOver = True
-            return
-        
+        #try moving it down instantly
         self.piecePos = (spawnX, -1)
         if self.getInvalidTiles().collisionList:
+            #if something is blocking it then move it up 
             self.piecePos = (spawnX, -2)
+            if self.getInvalidTiles().collisionList:
+                #if its still being blocked then its a blockout so game over
+                self.isGameOver = True
+                print("block out in start")
+                return
+        
+        self.lowestRow = self.piecePos[1]
     
     def render(self):
         x = self.x - (self.visibleTilesX * self.tileSize)/2
@@ -319,13 +370,10 @@ class Board:
         self.renderGridLines(x, y)
     
     def update(self, dt):
-        if not self.isSoftDropping:
-            self.accumulator += dt 
-        else:
-            self.accumulator += dt * 20
-            
+        self.accumulator += (dt * 20) if self.isSoftDropping else dt
+        
+        self.checkLocking()
+        print(self.resetCounter)
         while self.accumulator > (self.updateDelay/1000):
             self.pieceTick()
-            
-            self.updateRows()
             self.accumulator -= self.updateDelay/1000
