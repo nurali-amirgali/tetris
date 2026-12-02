@@ -117,6 +117,24 @@ class Board:
         self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
         return (tiles.underList or tiles.collisionList)
     
+    def drawDropOutline(self):
+        x = self.x - (self.visibleTilesX * self.tileSize)/2
+        y = self.y - (self.visibleTilesY * self.tileSize)/2
+        pieceX = x + (self.piecePos[0] * self.tileSize)
+        
+        originalY = self.piecePos[1]
+        while True:
+            self.piecePos = (self.piecePos[0], self.piecePos[1] + 1)
+            tiles = self.getInvalidTiles()
+            if tiles.underList or tiles.collisionList:
+                self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
+                
+                pieceY = y + (self.piecePos[1] * self.tileSize)
+                if self.piecePos[1] != originalY:
+                    self.renderPiece(pieceX, pieceY, self.tileSize, self.pieceArray, (64, 64, 64), width = round(self.tileSize * 0.2), opacity = 0.8)
+                break
+        self.piecePos = (self.piecePos[0], originalY)
+    
     def renderGridLines(self, x, y):
         for row in range(self.visibleTilesY + 1):
             drawY = (row * self.tileSize) + y
@@ -251,7 +269,7 @@ class Board:
                 
                 if tile:
                     if tileY > (self.y - (self.tileSize * self.visibleTilesY)/2 - self.tileSize):
-                        pygame.draw.rect(self.pieceRenderSurface, color + (round(255 * opacity),), (tileX, tileY, tileSize, tileSize), width)
+                        pygame.draw.rect(self.pieceRenderSurface, color + (round(255 * opacity),), (tileX, tileY, tileSize + 1, tileSize + 1), width)
 
         self.screen.blit(self.pieceRenderSurface, (0,0))
         
@@ -370,6 +388,7 @@ class Board:
         if self.lockTimer == 0:
             opacity = 1
         
+        self.drawDropOutline()
         self.renderPiece(pieceX, pieceY, self.tileSize, self.pieceArray, self.pieceColor, opacity = opacity)
         
         self.renderGridLines(x, y)
