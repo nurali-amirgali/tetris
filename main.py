@@ -34,6 +34,8 @@ while running:
                 board.rotatePiece(COUNTER_CLOCKWISE)
             if event.key == pygame.K_SPACE:
                 board.hardDrop()
+            if event.key == pygame.K_c:
+                board.swapHoldPiece()
                     
     screen.fill(BG_COLOR)
     

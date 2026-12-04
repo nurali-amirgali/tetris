@@ -39,14 +39,22 @@ class Board:
         self.outerBorderWidth = outerBorderWidth
         self.tiles = [[EMPTY] * numTilesX for _ in range(numTilesY + self.hiddenTilesY)] #y, x
         
+        self.level = 1
         self.lastUpdateTime = time.perf_counter()
-        self.updateDelay = 1000 #1000
+        self.updateDelay = self.levelToDelay(self.level)
         self.accumulator = 0
         
         self.nextPieces = list(PIECES.keys())
         self.randomizePieces()
         self.currentPieceIndex = 0
         self.isGameOver = False
+        
+        self.holdPiece = None
+        self.holdAvailable = True
+        self.holdSizeMultiplier = 0.7
+        self.holdWidth = (tileSize * 5) * self.holdSizeMultiplier
+        self.holdHeight = (tileSize * 3) * self.holdSizeMultiplier
+        self.holdChamferLength = 10 * (tileSize/30) #i made it change the length depending on the tilesize
         
         self.piecePos = (0,0)
         self.pieceArray = []
@@ -81,6 +89,11 @@ class Board:
         if 0 <= y < len(self.tiles) and 0 <= x < len(self.tiles[y]):
             return self.tiles[y][x]
         return None
+    
+    def levelToDelay(self, level):
+        #returns the delay in milliseconds
+        level = max(min(level, 20), 0)
+        return ((0.8 - (level - 1) * 0.007) ** (level - 1)) * 1000
         
     def rotatePiece(self, direction):
         self.pieceArray = rotateArray(self.pieceArray, direction)
@@ -138,12 +151,26 @@ class Board:
     def renderGridLines(self, x, y):
         for row in range(self.visibleTilesY + 1):
             drawY = (row * self.tileSize) + y
-            pygame.draw.line(self.screen, BORDER_COLOR, (x, drawY), (x + (self.tileSize * self.visibleTilesX), drawY), self.borderWidth)
+            pygame.draw.line(self.screen, GRID_LINE_COLOR, (x, drawY), (x + (self.tileSize * self.visibleTilesX), drawY), self.borderWidth)
         
         for col in range(self.visibleTilesX + 1):
             drawX = (col * self.tileSize) + x
-            pygame.draw.line(self.screen, BORDER_COLOR, (drawX, y), (drawX, y + (self.tileSize * self.visibleTilesY)), self.borderWidth)
-                        
+            pygame.draw.line(self.screen, GRID_LINE_COLOR, (drawX, y), (drawX, y + (self.tileSize * self.visibleTilesY)), self.borderWidth)
+    
+    def swapHoldPiece(self):
+        if self.holdAvailable:
+            self.holdAvailable = False
+            newPiece = self.holdPiece
+            self.holdPiece = self.pieceType
+            
+            if newPiece:
+                print("spawning piece: ", newPiece)
+                self.spawnPiece(newPiece)
+            else:
+                print("spawning next piece")
+                self.holdPiece = self.pieceType
+                self.spawnNextPiece()
+                
     
     #returns all the tiles that are out of bounds or collide with other tiles
     #this is like the most important function in this code
@@ -180,6 +207,32 @@ class Board:
         allTiles = list(dict.fromkeys(belowTiles + collidingTiles + aboveTiles + sideTiles))
         return invalidTiles(belowTiles, collidingTiles, aboveTiles, sideTiles, allTiles)
     
+    def drawHoldCounter(self):
+        x = self.x - (self.tileSize * self.visibleTilesX)/2 - self.outerBorderWidth
+        y = self.y - (self.tileSize * self.visibleTilesY)/2 - self.outerBorderWidth
+        points = [
+            (x, y),
+            (x - self.holdWidth, y),
+            (x - self.holdWidth, (y + self.holdHeight) - self.holdChamferLength),
+            ((x - self.holdWidth) + self.holdChamferLength, y + self.holdHeight),
+            (x, y + self.holdHeight)
+        ]
+        
+        pygame.draw.polygon(self.screen, EMPTY, points)
+        pygame.draw.polygon(self.screen, BORDER_COLOR, points, 3)
+        
+        drawSize = self.holdSizeMultiplier * self.tileSize
+        if self.holdPiece:
+            pieceDrawX = x - self.holdWidth
+            pieceDrawX += (self.holdWidth - (drawSize * len(PIECES[self.holdPiece][0])))/2
+            
+            pieceDrawY = y
+            pieceHeight = 3 if self.holdPiece == "I" else 2
+            pieceDrawY += (self.holdHeight - (drawSize * pieceHeight))/2
+            
+            color = PIECES[self.holdPiece][1] if self.holdAvailable else NO_HOLD_COLOR
+            self.renderPiece(pieceDrawX, pieceDrawY, drawSize, PIECES[self.holdPiece][0], color)
+    
     def isLockedOut(self):
         for row, rowList in enumerate(self.pieceArray):
             if any(rowList):
@@ -194,6 +247,7 @@ class Board:
         self.connectPiece()
         self.updateRows()
         self.spawnNextPiece()
+        self.holdAvailable = True
     
     def getFilledRows(self):
         filledRows = list(range(self.numTilesY))
@@ -258,7 +312,7 @@ class Board:
         if not grounded:
             self.piecePos = (self.piecePos[0], self.piecePos[1] - 1)
     
-    def renderPiece(self, x, y, tileSize, pieceList, color, width = 0, opacity = 0.5):
+    def renderPiece(self, x, y, tileSize, pieceList, color, width = 0, opacity = 1):
         #opacity must be between 0 and 1
         self.pieceRenderSurface.fill((0,0,0,0))
         
@@ -331,14 +385,7 @@ class Board:
                     if (timeNow - self.initialPressTime) >= self.delayedAutoShift/1000:
                         self.delayOver = True
 
-    def spawnNextPiece(self):
-        pieceType = self.nextPieces[self.currentPieceIndex]
-        
-        self.currentPieceIndex += 1
-        if self.currentPieceIndex > len(self.nextPieces) - 1:
-            self.currentPieceIndex = 0
-            self.randomizePieces()
-            
+    def spawnPiece(self, pieceType):
         self.pieceColor = PIECES[pieceType][1]
         self.pieceArray = PIECES[pieceType][0]
         width = len(self.pieceArray[0])
@@ -357,8 +404,18 @@ class Board:
                 #if its still being blocked then its a blockout so game over
                 self.isGameOver = True
                 return
-        
+                
         self.lowestRow = self.piecePos[1]
+    
+    def spawnNextPiece(self):
+        pieceType = self.nextPieces[self.currentPieceIndex]
+        
+        self.currentPieceIndex += 1
+        if self.currentPieceIndex > len(self.nextPieces) - 1:
+            self.currentPieceIndex = 0
+            self.randomizePieces()
+            
+        self.spawnPiece(pieceType)
     
     def render(self):
         x = self.x - (self.visibleTilesX * self.tileSize)/2
@@ -390,8 +447,8 @@ class Board:
         
         self.drawDropOutline()
         self.renderPiece(pieceX, pieceY, self.tileSize, self.pieceArray, self.pieceColor, opacity = opacity)
-        
         self.renderGridLines(x, y)
+        self.drawHoldCounter()
     
     def update(self, dt):
         self.accumulator += (dt * 20) if self.isSoftDropping else dt
